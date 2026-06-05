@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.ipynb_checkpoints/
+env/
+venv/
+.venv/
+
+# OS
+.DS_Store
+
+# LaTeX build artifacts (keep main.tex, refs.bib, main.pdf, *.bbl)
+paper/*.aux
+paper/*.log
+paper/*.out
+paper/*.blg
+paper/*.fls
+paper/*.fdb_latexmk
+paper/*.synctex.gz

@@ -1,0 +1,437 @@
+\documentclass[11pt]{article}
+\usepackage[utf8]{inputenc}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{authblk}
+\usepackage[numbers,sort&compress]{natbib}
+\usepackage[margin=1in]{geometry}
+\usepackage{xcolor}
+\usepackage{siunitx}
+\usepackage{hyperref}
+\hypersetup{colorlinks=true,linkcolor=blue,citecolor=blue,urlcolor=blue}
+
+\title{\textbf{Which knob controls which property? A global sensitivity map
+and surrogate for structural phase-field-crystal model parameters}}
+
+\author[1]{Jingkai Bo}
+\author[1]{Xiao-Wen Lei\thanks{Corresponding author: \texttt{lei.x.ac@m.titech.ac.jp}}}
+\author[1]{Tong Lu}
+\author[1]{Toshiyuki Fujii}
+\affil[1]{School of Materials and Chemical Technology, Institute of Science Tokyo, Tokyo, Japan}
+\date{}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent
+Structural phase-field-crystal (XPFC) models reproduce crystalline elasticity, defects
+and grain boundaries on diffusive time scales, but their input parameters are usually fixed
+by \emph{forward} trial-and-error against a single target property. We invert this question:
+\emph{which} parameter controls \emph{which} property, how strongly, and where is the mapping
+physically reliable? Treating the peaked-kernel XPFC free energy as a dimensionless map from
+four parameters---correlation length $r_0$, peak height $R$, peak width $\alpha$ and mean
+density $\bar\psi$---to nine perfect-crystal responses plus the grain-boundary energy
+$\gamma_{\mathrm{GB}}$, we compute a global, variance-based (Sobol) sensitivity matrix with
+Saltelli sampling. Distinct response classes are governed by distinct parameters: the lattice
+constant follows $r_0$, all stiffnesses and energy scales follow the peak height $R$, the
+transverse couplings (Poisson ratio, $C_{12}$) follow the peak width $\alpha$, and
+$\gamma_{\mathrm{GB}}$ is jointly controlled by $R$ and $\alpha$ through a strong interaction.
+The ranking is fully converged (identical dominant parameter for all nine responses between
+$N{=}128$ and $N{=}256$ Saltelli bases). A per-response ensemble surrogate (Gaussian process /
+random forest) reproduces the smooth responses at cross-validated $R^2 = 0.80$--$0.97$ and
+supports inverse calibration to dimensionless targets within a few percent; analytic Sobol
+indices from a polynomial-chaos expansion are mutually consistent with the Saltelli estimates
+(correlation $0.98$). We also delimit the model's reliable domain: the unrelaxed (affine) elastic tensor used
+in the sweep is a stiff upper bound (a direct relaxed shear modulus is $0.52\times$ smaller),
+and $\gamma_{\mathrm{GB}}$ is robustly defined only in a narrow misorientation window near
+$\Sigma 19$ ($\approx 13^\circ$)---low-angle Read--Shockley behaviour is inaccessible at any
+feasible box size. The result is a reusable, openly released parameter-to-property map that
+turns XPFC calibration from trial-and-error into a directed search.
+
+\vspace{0.5em}
+\noindent\textbf{Keywords:} phase-field crystal; structural PFC; global sensitivity analysis;
+Sobol indices; surrogate model; elastic constants; grain-boundary energy.
+\end{abstract}
+
+\section{Introduction}
+The phase-field-crystal (PFC) family of models describes crystalline matter through a
+periodic, conserved density field evolving on diffusive time scales, capturing elasticity,
+dislocations, grain boundaries and their dynamics within a single continuum free
+functional~\cite{elder2002,elder2004,emmerich2012}. Structural PFC (XPFC) variants extend this
+by engineering the two-point correlation kernel so that a chosen crystal symmetry and a
+controllable effective temperature emerge from a small number of parameters~\cite{greenwood2011,
+jaatinen2009}. This expressive power comes at a cost: the model parameters are abstract
+(kernel peak positions, heights and widths) rather than directly measurable, so practitioners
+fix them by \emph{forward} trial-and-error---adjusting a kernel until one target property, often
+a lattice constant or a single elastic modulus, matches a reference.
+
+Existing quantitative work on PFC elasticity and interfaces is correspondingly
+\emph{forward and piecewise}: analytic or measured elastic constants at fixed
+parameters~\cite{wang2018,ainsworth2019}, thermodynamic fitting of a kernel to a specific
+material~\cite{greenwood2011,jaatinen2009}, and grain-boundary energies following the classical
+low-angle Read--Shockley law~\cite{readshockley1950}. What is missing is a \emph{global} picture:
+across the full feasible parameter box, which parameter dominates which property, how large are
+the parameter interactions, and how confident can one be in each answer? Without this map,
+calibration remains a high-dimensional guessing game, and it is unclear which knob to turn when
+two properties must be matched at once.
+
+Global, variance-based sensitivity analysis answers exactly this kind of question and is now
+standard in adjacent areas of materials and mechanics modelling, where Sobol indices and
+machine-learned surrogates routinely decompose model output variance among inputs and accelerate
+calibration~\cite{sobol2001,saltelli2010,sudret2008,montesdeoca2021}. To our knowledge it has not
+been applied to the PFC/XPFC parameter space. The method is therefore low-risk---reviewers need
+not relitigate the statistics---while the target is novel.
+
+Here we build that map. We treat the peaked-kernel XPFC free energy as a dimensionless function
+of four parameters: the correlation length $r_0$, the kernel peak height $R$, its width $\alpha$,
+and the mean density $\bar\psi$. We compute total-order Sobol indices for nine perfect-crystal
+responses (lattice constant, the elastic tensor $C_{11},C_{12},C_{66}$, two-dimensional Young's
+modulus and Poisson ratio, relaxed bulk modulus, structural amplitude and free-energy density)
+plus the grain-boundary energy. We then fit a per-response ensemble surrogate, cross-check the
+sensitivity structure with an independent polynomial-chaos expansion, demonstrate inverse
+calibration, and---crucially---map the boundary of the model's reliable domain.
+
+The contribution is threefold and the indices themselves are only the first part. First, the map
+gives a directed calibration recipe in place of trial-and-error: to set a lattice constant turn
+$r_0$, to set a stiffness turn $R$, to set the Poisson ratio turn $\alpha$. Second, several of the
+assignments are not deducible by inspection of the kernel---the separation of peak \emph{width}
+$\alpha$ (which controls the Poisson ratio and $C_{12}$) from peak \emph{height} $R$ (which controls
+the stiffnesses), the strong $R$--$\alpha$ interaction in the grain-boundary energy, the uniform
+irrelevance of the mean density, and the emergence of two responses that are intrinsically
+noise-limited rather than parameter-controlled. Third, the released pipeline
+(feasible-region map $\to$ Sobol matrix $\to$ ensemble surrogate $\to$ analytic-PCE cross-check
+$\to$ inverse calibration $\to$ reliable-domain test) is a reusable template for any
+correlation-kernel-parameterised model, and the explicit reliable-domain characterisation---stating
+where the analysis can and cannot be believed---is itself a deliverable rather than a caveat. This
+is the second study (Route~B) in a staged program: Route~A established protocol robustness of the
+projection that underlies the model, and Route~C will use the present map and surrogate as the
+starting point for absolute (dimensional) calibration to a real material.
+
+\section{Results}
+
+\subsection{Model, parameters and feasible region}
+We use a structural-PFC free energy with a Gaussian-peaked two-point correlation kernel
+$\hat C_2(k) = R\,\exp[-(k-k_0)^2/(2\alpha^2)]$, where the crystallising wavenumber is
+$k_0 = x^\star/r_0$ with $x^\star \approx 5.136$ fixed by the reference Bessel kernel (Methods),
+following the structural-PFC strategy of engineering the correlation peak so that crystal symmetry
+and an effective temperature emerge from a few parameters~\cite{greenwood2011}.
+The four scanned parameters are the correlation length $r_0$, the peak height $R$ (which sets the
+strength of crystallisation), the peak width $\alpha$ (an effective temperature), and the mean
+density $\bar\psi$. All quantities are dimensionless. The three-body strength $X$---which selects
+and stabilises the triangular symmetry---and the ideal free-energy coefficients are held fixed at
+their reference values, so the study isolates the four parameters a practitioner tunes once the
+target symmetry is chosen; the effect of opening $X$ is left to future work. The morphological-pin
+weight is a method knob set to zero except where stated.
+
+We first established the feasible region $\Omega_{\mathrm{valid}}$ in which the model relaxes to a
+defect-free hexagonal solid. After tightening the $R$ and $\alpha$ ranges to exclude a
+high-$R$/high-$\alpha$ corner that fails to crystallise, $93.2\%$ of the Saltelli design is
+feasible (Fig.~\ref{fig:feasible}), and all subsequent sensitivity indices are computed on the
+feasible subset with explicit validity masking. The parameter box is
+$r_0 \in [1.10, 1.35]$, $R \in [1.15, 2.69]$, $\alpha \in [0.49, 1.06]$ and
+$\bar\psi \in [0.13, 0.23]$, sampled linearly in $r_0,\bar\psi$ and logarithmically in
+$R,\alpha$, about the reference $(r_0,R,\alpha,\bar\psi) = (1.226, 1.92, 0.816, 0.18)$.
+
+\subsection{The sensitivity matrix: different responses, different controlling parameters}
+The central result is the total-order Sobol matrix of Fig.~\ref{fig:matrix}, computed at a
+Saltelli base of $N{=}256$ ($2{,}560$ evaluations). It shows a clean, physically interpretable
+separation of roles:
+\begin{itemize}
+  \item \textbf{Lattice constant $a^\star \leftarrow r_0$} ($S_T = 0.63$): the correlation length
+  sets the crystallising wavelength and hence the lattice spacing.
+  \item \textbf{Stiffness and energy scales $\leftarrow R$}: the peak height dominates
+  $C_{11}$ ($S_T = 0.90$), $C_{66}$ ($0.86$), the two-dimensional Young's modulus ($0.90$), the
+  free-energy density $f_0$ ($0.85$) and the structural amplitude $A_s$ ($0.72$). A higher
+  correlation peak makes a stiffer, higher-amplitude crystal.
+  \item \textbf{Transverse coupling $\leftarrow \alpha$}: the Poisson ratio ($S_T = 0.70$) and
+  $C_{12}$ ($0.61$) are governed by the peak width, i.e.\ by the effective temperature that
+  controls how strongly orthogonal directions are coupled.
+  \item \textbf{Mean density $\bar\psi$} is uniformly weak ($S_T \le 0.26$) for every
+  perfect-crystal response except the relaxed bulk modulus.
+\end{itemize}
+The qualitative message---\emph{different response classes are controlled by different
+parameters}---is precisely the inverse-calibration information that forward fitting cannot
+provide.
+
+The ranking is converged. Doubling the Saltelli base from $N{=}128$ to $N{=}256$ leaves the
+dominant parameter unchanged for all nine responses ($9/9$). The total-order indices of the
+\emph{smooth} responses (the stiffnesses, $Y$, $f_0$) are stable, whereas the largest
+sample-to-sample shift occurs in the relaxed bulk modulus $K$ and the lattice constant
+$a^\star$: their $95\%$ confidence half-widths barely shrink with $N$ (mean $0.103 \to 0.102$),
+identifying $a^\star$ and $K$ as \emph{response-noise limited} rather than sample limited. As
+shown below, these are exactly the two responses for which the smooth surrogate is outperformed
+by a tree ensemble---an internal consistency check between the sensitivity and surrogate
+analyses.
+
+\subsection{Ensemble surrogate and an independent sensitivity cross-check}
+A single surrogate family is not optimal for all responses. We therefore fit a per-response
+ensemble that selects, by five-fold cross-validated $R^2$, between a Gaussian process (GP) with
+an anisotropic Mat\'ern kernel and a raised white-noise floor, and a random forest (RF)
+(Fig.~\ref{fig:surrogate}a). The GP wins on the seven smooth responses, reaching
+$R^2 = 0.97$ ($f_0$), $0.96$ ($C_{11}$, $Y$), $0.93$ ($C_{66}$), $0.90$ ($C_{12}$), $0.88$
+($A_s$) and $0.80$ (Poisson). The RF wins on the two noise-limited responses, recovering the
+relaxed bulk modulus from $R^2 = 0.53$ (GP, which over-fits the noise) to $0.70$, and edging the
+lattice constant ($0.71$ vs.\ $0.70$). The ensemble thus routes each response to its best model
+automatically, and the GP/RF split coincides with the smooth/noise-limited split seen in the
+Sobol convergence.
+
+As an independent check on the sensitivity structure---and to unify the surrogate and SA
+steps---we also fit a degree-3 orthonormal polynomial-chaos expansion (PCE), from whose
+coefficients total-order Sobol indices follow analytically. Across all 36 (response $\times$
+parameter) entries the PCE indices correlate with the Saltelli estimates at
+$\rho = 0.981$ (Fig.~\ref{fig:surrogate}b), with the PCE values lying slightly below the diagonal
+as expected from the degree-3 truncation of higher-order interactions. Because both estimators are
+variance decompositions built on overlapping designs, this is a mutual-consistency check rather than
+fully independent corroboration; nonetheless the close agreement shows that the map does not depend
+on which estimator is used.
+
+Finally, the surrogate supports the inverse problem it was built for. Using the ensemble inside a
+global optimiser to hit dimensionless targets for the Poisson ratio, Young's modulus and lattice
+constant, a full-model re-evaluation at the recovered parameters matches the targets to
+$3.0\%$ ($Y$), $3.2\%$ ($a^\star$) and $13.8\%$ (Poisson); the larger Poisson error reflects its
+small absolute value and the roughness introduced when the lattice-constant target is routed
+through the RF, so for calibration of a specific target the smooth GP is preferable---a GP-only
+calibration reduces the Poisson error to $5.7\%$. The white-noise floor of the GP is fixed at a
+lower bound that prevents the optimiser from driving the noise level to zero (over-fitting) on the
+noise-dominated responses; this is what allows the RF to win on $a^\star$ and $K$ rather than a
+nominally-perfect but over-fit GP. The surrogate module and calibration routine are released with
+the code.
+
+\subsection{The reliable domain: an elastic upper bound and the grain-boundary window}
+A sensitivity map is only useful with an honest statement of where the underlying responses are
+trustworthy. Two boundaries matter.
+
+\paragraph{Elastic constants are upper bounds.}
+The elastic tensor used throughout the sweep is the \emph{affine} (Cauchy--Born, unrelaxed)
+tensor, obtained by straining the relaxed reference without re-relaxation; this is necessary for
+the thousands of evaluations the Sobol estimator requires, and a free-relaxed uniaxial strain
+spuriously restructures the crystal (Methods). To quantify the resulting bias we measured the
+shear modulus $C_{66}$ directly through a simple-shear deformation applied via the model's sheared
+reciprocal metric (Fig.~\ref{fig:shear}). The affine simple-shear value, $C_{66}^{\mathrm{aff}} =
+209$, is close to the affine isotropy relation $(C_{11}-C_{12})/2 = 258$ (a $19\%$
+deformation-mode dependence intrinsic to the discrete-lattice affine response), whereas allowing
+the field to relax internally at fixed macroscopic shear softens the modulus to
+$C_{66}^{\mathrm{rel}} = 133$, i.e.\ $0.52\times$ the affine isotropy value. The affine tensor is
+therefore a stiff upper bound, and absolute elastic magnitudes are not claimed. We report
+\emph{relative} sensitivities of the affine responses; the affine-to-relaxed softening is not
+strictly uniform (the $19\%$ shear mode-dependence shows this), but it is a smooth, monotonic
+rescaling that we expect to preserve the parameter \emph{rankings}, which are the object of this
+study. Relaxed reference values are available for downstream calibration (the relaxed bulk modulus
+from the biaxial continuation, and the relaxed shear $C_{66}=133$); a full relaxed sensitivity sweep
+is deferred to the absolute-calibration stage, where it is affordable at a single working point.
+
+\paragraph{The grain-boundary energy has a narrow reliable window.}
+We measured $\gamma_{\mathrm{GB}}$ for symmetric-tilt coincidence-site-lattice (CSL) bicrystals
+using a self-referenced local-energy excess (Methods), cross-checked with two independent
+bulk-reference estimators. The two estimators agree only in a narrow window around $\Sigma 19$
+($\theta \approx 13^\circ$), where $\gamma_{\mathrm{GB}} \approx +32$ (Fig.~\ref{fig:gbwindow}).
+At lower angles the widely spaced grain-boundary dislocation strain fields contaminate any
+feasible-box bulk reference and the two estimators disagree in sign (e.g.\ $\Sigma 61$,
+$7.3^\circ$: $+43$ vs.\ $-13$); enlarging the box to $1.3\times10^5$ grid points does not fix
+this, because the bias is a rotation-discretisation effect that scales with grain area rather
+than boundary length. At higher angles the boundary premelts. Consequently the classical
+low-angle Read--Shockley regime is inaccessible in this mesoscale model, and $\gamma_{\mathrm{GB}}$
+is robustly defined only near $\Sigma 19$. Reassuringly, this is exactly where our production
+grain-boundary sensitivity sweep was performed.
+
+Within that window, the sensitivity of $\gamma_{\mathrm{GB}}$ (Saltelli base $N{=}64$) is dominated
+\emph{jointly} by the peak height and width ($S_T^{R} = 0.88 \pm 0.46$,
+$S_T^{\alpha} = 0.82 \pm 0.33$; bootstrap $95\%$ intervals), with first-order indices
+($S_1^{R} = 0.35$, $S_1^{\alpha} = 0.48$) much smaller than the total-order ones---a strong
+$R$--$\alpha$ interaction. The intervals are wide at this sample size, but the $R$+$\alpha$
+co-dominance is robust: both lower bounds exceed the $r_0$ and $\bar\psi$ indices
+($S_T \le 0.20$). Two scope limits should be kept in mind: these indices are conditioned on the
+single robustly-measurable misorientation ($\Sigma 19$), and whether the $R$+$\alpha$ dominance
+persists across the (here inaccessible) angle range is open; and $N{=}64$ is modest compared with
+the $N{=}256$ used for the perfect-crystal block, reflecting the much higher cost of the bicrystal
+relaxations. Physically, the grain-boundary energy is set together by how strongly the crystal
+wants to order ($R$) and by the effective temperature ($\alpha$), consistent with its position
+between the stiffness-controlling and Poisson-controlling parameters in the perfect-crystal matrix.
+
+\section{Discussion}
+The sensitivity matrix gives XPFC practitioners a directed calibration recipe. To match a lattice
+constant, turn $r_0$; to match a stiffness or cohesive energy scale, turn the peak height $R$;
+to match a Poisson ratio or the off-diagonal $C_{12}$, turn the peak width $\alpha$; and expect
+the grain-boundary energy to move with both $R$ and $\alpha$ together. Because the off-diagonal
+($\bar\psi$) sensitivities are uniformly weak, the mean density is essentially a free parameter
+for mechanical calibration. This separation of roles is the practical payoff of asking the
+inverse question.
+
+The methodological contribution is a reusable artifact rather than a single number. The released
+package---feasible-region map, Sobol matrix, per-response ensemble surrogate, analytic-PCE
+cross-check and inverse-calibration routine---converts the previously ad-hoc tuning of XPFC
+kernels into a quantitative, reproducible search. The agreement between two independent
+variance-decomposition methods (Saltelli and PCE, $\rho = 0.98$) and the coincidence of the
+GP/RF surrogate split with the noise-limited responses give internal confidence that the map is
+not an artifact of any one estimator.
+
+Equally important is the explicit reliable-domain statement. The perfect-crystal elastic
+sensitivities are robust because they are axis-aligned and free of grid-orientation artifacts;
+the affine tensor that makes the sweep affordable is a stiff upper bound, softened by roughly a
+factor of two when internal relaxation is allowed, so only relative (dimensionless) sensitivities
+are claimed. The defect side is more constrained: $\gamma_{\mathrm{GB}}$ is trustworthy only in a
+narrow misorientation window, the low-angle Read--Shockley regime is genuinely beyond reach at any
+feasible box size, and point-defect formation energies are degenerate in this mesoscale
+constrained-Cahn--Hilliard setting. Reporting these boundaries is not a caveat appended to the
+work---it \emph{is} part of the result: a map of where a parameter-to-property analysis of this
+model class can and cannot be believed.
+
+Several limitations frame future work. The study varies four parameters with the three-body
+kernel strength $X$ held fixed; opening $X$ would test whether the clean role separation
+survives in a five-parameter space. All quantities are dimensionless and mesoscale, so the map
+informs \emph{relative} control and provides a calibrated starting point, not absolute material
+predictions---absolute (dimensional) calibration is the subject of the next study (Route~C) in
+this program, for which the present surrogate and reliable-domain map are direct inputs.
+
+\section{Methods}
+
+\paragraph{XPFC free energy and peaked kernel.}
+We use a structural-PFC free energy of constrained-Cahn--Hilliard type with ideal part
+$f_{\mathrm{id}} = \tfrac12 n^2 - \tfrac{\eta}{6} n^3 + \tfrac{\chi}{12} n^4$
+($\eta = 0.25$, $\chi = 0.5$) and a two-point excess term $-\tfrac12\, n\,(\hat C_2 * n)$ with the
+Gaussian peak kernel $\hat C_2(k) = R\exp[-(k-k_0)^2/(2\alpha^2)]$, $k_0 = x^\star/r_0$. The peak
+location $x^\star \approx 5.136$ is inherited from the reference Bessel kernel
+$-2R\,J_1(r_0 k)/(r_0 k)$ so that the peaked-kernel model coincides with the frozen reference at a
+matched curvature. A three-body term with strength $X = 2.5$ and angular index $m = 3$ stabilises
+the triangular symmetry. We corrected a sign error in the three-body contribution to the chemical
+potential present in the vendored solver (the functional derivative of the cubic term is negative);
+the correction was verified against finite differences, is used throughout this work, and shifts
+the reported metrics by $\le 0.2\%$ relative to the uncorrected solver.
+
+\paragraph{Relaxation and zero-stress lattice.}
+The conserved dynamics are integrated with a linearly stabilised (convexity-split) semi-implicit
+scheme that descends the free energy robustly for the positive peaked kernel. The zero-stress
+lattice constant $a^\star(\theta)$ is found by a continuation (warm-started) biaxial box scan,
+whose free-energy curvature also yields the relaxed area modulus $C_{11}+C_{12}$. Adequate
+resolution ($\ge 6$ unit cells, $18$ grid points per cell) is required for a clean reference.
+
+\paragraph{Elastic constants.}
+We report the \emph{affine} (unrelaxed) two-dimensional elastic tensor: the relaxed reference field
+is strained without re-relaxation and the free-energy-density curvature gives
+$C_{11}+C_{12}$ (biaxial), $C_{11}$, $C_{22}$ (uniaxial), with $C_{12}$, $C_{66}=(C_{11}-C_{12})/2$,
+$Y=(C_{11}^2-C_{12}^2)/C_{11}$ and $\nu=C_{12}/C_{11}$ following. This avoids the spurious
+restructuring ($C_{22}<0$) seen under free-relaxed uniaxial strain and is cheap enough for the
+Sobol sweep. The direct shear modulus (Fig.~\ref{fig:shear}) applies a simple shear
+$x'=x+\gamma y$ through the model's sheared reciprocal metric $k=(k_x,\,k_y-\gamma k_x)$
+($\det F = 1$, so the area element is preserved); the affine value uses the unrelaxed energy and
+the relaxed value re-minimises the field by warm-start continuation at fixed macroscopic shear,
+with the harmonic curvature taken from the inner $\gamma$ range to exclude large-strain slip.
+
+\paragraph{Grain-boundary energy.}
+Symmetric-tilt CSL bicrystals are built commensurately so that both grains are degenerate periodic
+crystals sharing the box period (avoiding the single-grain elimination that destroys non-CSL
+bicrystals). The boundary energy is a self-referenced local-energy excess
+$\gamma_{\mathrm{GB}} = \int (f-f_{\mathrm{bulk}})\,dA / (2L_{\mathrm{GB}})$, where the local
+free-energy density $f$ is integrated over the relaxed bicrystal and $f_{\mathrm{bulk}}$ is a robust
+bulk reference; this cancels the rotated-reference grid-orientation bias that drives an absolute
+subtraction negative. We use two independent bulk references---a low percentile of the
+lattice-smoothed energy profile and a grain-centre window mean---and treat $\gamma_{\mathrm{GB}}$ as
+reliable only where they agree (Fig.~\ref{fig:gbwindow}).
+
+\paragraph{Sensitivity analysis.}
+Total-order Sobol indices are estimated with Saltelli sampling~\cite{saltelli2010} (SALib~\cite{herman2017})
+at bases $N=128$ and $N=256$ over the four parameters, i.e.\ $N(2d+2)$ evaluations with $d=4$. Infeasible samples are
+masked using the feasibility flag (not merely finiteness) before analysis. Responses that fail the
+hexagonal-solid classifier are excluded per response. Convergence is assessed by the stability of
+the dominant parameter and of the bootstrap confidence intervals between the two bases.
+
+\paragraph{Surrogate, PCE and calibration.}
+For each response we cross-validate (five-fold) a Gaussian process~\cite{rasmussen2006} (constant $\times$
+anisotropic Mat\'ern-$5/2$ $+$ white-noise kernel, with the noise floor raised to prevent
+over-fitting of noisy responses) against a $300$-tree random forest~\cite{breiman2001}, and keep
+the higher-$R^2$ model (scikit-learn~\cite{pedregosa2011}). A separate degree-3 orthonormal-Legendre polynomial-chaos expansion is fit on
+the sampling measure (logarithmic in $R,\alpha$); total-order Sobol indices follow analytically from
+its coefficients and are compared to the Saltelli estimates. Inverse calibration minimises a scaled
+squared-target objective over the parameter box by differential evolution, and the recovered
+parameters are validated by a full-model re-evaluation.
+
+\paragraph{Data and code availability.}
+All scripts, the ensemble-surrogate module, the Saltelli samples and Sobol indices, and the code to
+regenerate every figure are openly released in the project repository
+(\url{https://github.com/Shirakawa11111/A-global-sensitivity-map-and-surrogate-for-structural-phase-field-crystal-model-parameters},
+archived at Zenodo with a DOI upon acceptance); all quantities are dimensionless throughout. The corrected three-body
+chemical-potential term (above) is used in all reported results.
+
+\section*{Author contributions}
+J.B.: conceptualisation, methodology, software, formal analysis, investigation, writing---original
+draft. X.-W.L.: conceptualisation, supervision, writing---review and editing, funding acquisition.
+T.L.: methodology, writing---review and editing. T.F.: supervision, writing---review and editing.
+(CRediT roles to be finalised by the authors.)
+
+\section*{Funding}
+This work was supported by JST SPRING, Japan (Grant Number JPMJSP2180). Computations used the
+nanolab cluster at the Institute of Science Tokyo.
+
+\section*{Competing interests}
+The authors declare no competing interests.
+
+\section*{Use of AI tools}
+The authors used an AI assistant to support code development, analysis scaffolding and manuscript
+drafting. All scientific claims, results and references were verified by the authors, who take full
+responsibility for the content.
+
+\bibliographystyle{unsrtnat}
+\bibliography{refs}
+
+\clearpage
+\section*{Figures}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.7\linewidth]{figures/fig1_feasible_region.png}
+\caption{\textbf{Feasible parameter region.} The fraction of the four-parameter Saltelli design
+that relaxes to a defect-free hexagonal solid; after tightening the $R$ and $\alpha$ ranges,
+$93.2\%$ of samples are feasible and enter the sensitivity analysis with explicit validity
+masking.}
+\label{fig:feasible}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.62\linewidth]{figures/fig2_sensitivity_matrix.png}
+\caption{\textbf{Global sensitivity matrix (core result).} Total-order Sobol indices $S_T$ for ten
+responses against the four XPFC parameters. The perfect-crystal block (above the line) is at
+Saltelli base $N=256$; the grain-boundary row (below) is at $N=64$ for the $\Sigma 19$
+($\approx 13^\circ$) boundary, the one robustly measurable misorientation (Fig.~\ref{fig:gbwindow}).
+Distinct response classes are governed by distinct parameters:
+$a^\star\!\leftarrow\! r_0$, stiffnesses/energy scales $\leftarrow\! R$,
+$C_{12}$/Poisson $\leftarrow\!\alpha$, and $\gamma_{\mathrm{GB}}\!\leftarrow\! R{+}\alpha$.}
+\label{fig:matrix}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.95\linewidth]{figures/fig3_surrogate.png}
+\caption{\textbf{Ensemble surrogate and method cross-check.}
+(a) Five-fold cross-validated $R^2$ for GP, PCE and random forest per response; the ensemble pick
+(red label) is GP for the seven smooth responses and RF for the two noise-limited ones
+($a^\star$, $K$). (b) Analytic PCE total-order Sobol indices versus Saltelli estimates over all
+$36$ (response$\times$parameter) entries (correlation $0.981$; dashed $y{=}x$).}
+\label{fig:surrogate}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.6\linewidth]{figures/fig4_shear_c66.png}
+\caption{\textbf{Affine versus relaxed shear modulus.} Shear free-energy density versus
+simple-shear strain $\gamma$ at the reference parameters. The affine (unrelaxed) curvature gives
+$C_{66}=209$; allowing internal relaxation at fixed macroscopic shear softens it to $133$
+($0.52\times$ the affine isotropy value $258$). Large-strain slip onset at
+$\gamma\!\ge\!0.02$ is excluded from the harmonic fit.}
+\label{fig:shear}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.72\linewidth]{figures/fig5_gb_window.png}
+\caption{\textbf{Grain-boundary energy reliable window.} Two independent bulk-reference estimators
+of $\gamma_{\mathrm{GB}}(\theta)$ agree only in a narrow window around $\Sigma 19$
+($\approx 13^\circ$, shaded). At lower angles they disagree in sign (dislocation strain fields
+contaminate the bulk reference, even at $>10^5$ grid points); at higher angles the boundary
+premelts. The low-angle Read--Shockley regime is thus inaccessible in this model.}
+\label{fig:gbwindow}
+\end{figure}
+
+\end{document}
